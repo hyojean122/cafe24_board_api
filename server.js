@@ -1,0 +1,173 @@
+const express = require('express');
+const multer = require('multer');
+const cors = require('cors');
+const fs = require('fs');
+const path = require('path');
+const axios = require('axios');
+
+const app = express();
+const PORT = 3000;
+const NGROK_URL = 'https://prideful-various-issue.ngrok-free.dev'; // ngrok 재시작 시 수정
+
+app.use(cors());
+app.use(express.json());
+app.use(express.static('public'));
+
+fs.mkdirSync('public/uploads', { recursive: true });
+
+const storage = multer.diskStorage({
+    destination: 'public/uploads/',
+    filename: function(_req, file, cb) {
+        const ext = path.extname(file.originalname);
+        cb(null, Date.now() + ext);
+    }
+});
+
+const upload = multer({
+    storage: storage,
+    limits: { fileSize: 5 * 1024 * 1024 }
+});
+
+function loadTokens() {
+    const raw = fs.readFileSync('tokens.json', 'utf-8');
+    return JSON.parse(raw);
+}
+
+function saveTokens(tokens) {
+    fs.writeFileSync('tokens.json', JSON.stringify(tokens, null, 4), 'utf-8');
+}
+
+async function getValidAccessToken() {
+    const tokens = loadTokens();
+    const expiresAt = new Date(tokens.expires_at);
+    const now = new Date();
+
+    // 만료 1분 전부터 미리 갱신
+    if ((expiresAt - now) > 60 * 1000) {
+        return tokens;
+    }
+
+    console.log('access_token 만료 — refresh_token으로 갱신 중...');
+
+    const { mall_id, client_id, client_secret, refresh_token } = tokens;
+
+    if (!client_secret) {
+        throw new Error('tokens.json에 client_secret이 없습니다. 카페24 개발자센터에서 확인 후 추가하세요.');
+    }
+
+    const credential = Buffer.from(`${client_id}:${client_secret}`).toString('base64');
+
+    const response = await axios.post(
+        `https://${mall_id}.cafe24api.com/api/v2/oauth/token`,
+        `grant_type=refresh_token&refresh_token=${refresh_token}`,
+        {
+            headers: {
+                'Authorization': `Basic ${credential}`,
+                'Content-Type': 'application/x-www-form-urlencoded'
+            }
+        }
+    );
+
+    const data = response.data;
+
+    const updated = {
+        ...tokens,
+        access_token: data.access_token,
+        expires_at: data.expires_at,
+        refresh_token: data.refresh_token,
+        refresh_token_expires_at: data.refresh_token_expires_at,
+        issued_at: data.issued_at
+    };
+
+    saveTokens(updated);
+    console.log('토큰 갱신 완료. 새 만료 시각:', data.expires_at);
+
+    return updated;
+}
+
+app.post('/upload', upload.single('business_license'), async (req, res) => {
+    try {
+        const file = req.file;
+        const { member_id } = req.body;
+
+        if (!file) {
+            return res.status(400).json({ message: '파일이 업로드되지 않았습니다.' });
+        }
+        if (!member_id) {
+            return res.status(400).json({ message: '아이디를 입력해주세요.' });
+        }
+
+        console.log('--- 요청 수신 ---');
+        console.log('member_id:', member_id);
+        console.log('file:', file?.originalname, file?.mimetype, file?.size, 'bytes');
+
+        const tokens = await getValidAccessToken();
+        const { access_token, mall_id, shop_no } = tokens;
+
+        const fileUrl = `${NGROK_URL}/uploads/${file.filename}`;
+
+        // Cafe24 게시판 5번에 글 작성
+        const url = `https://${mall_id}.cafe24api.com/api/v2/admin/boards/5/articles`;
+
+        const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+        const clientIp = rawIp === '::1' ? '211.179.11.100' : rawIp.replace(/^::ffff:/, '');
+
+        const payload = {
+            shop_no: shop_no || 1,
+            requests: [
+                {
+                    writer: member_id,
+                    title: `[사업자등록증] ${member_id}`,
+                    content: `회원 ${member_id}님이 사업자등록증을 제출했습니다.`,
+                    client_ip: clientIp,
+                    attach_file_urls: [
+                        { name: file.originalname, url: fileUrl }
+                    ]
+                }
+            ]
+        };
+
+        console.log('Cafe24 요청 URL:', url);
+        console.log('Cafe24 요청 payload:', JSON.stringify(payload, null, 2));
+
+        const response = await axios.post(url, payload, {
+            headers: {
+                'Authorization': `Bearer ${access_token}`,
+                'X-Cafe24-Api-Version': '2024-12-01',
+                'Content-Type': 'application/json'
+            }
+        });
+
+        fs.unlinkSync(file.path);
+
+        res.status(200).json({
+            message: '게시판 글 작성 완료!',
+            article_no: response.data.article?.article_no
+        });
+
+    } catch (error) {
+        if (req.file?.path) fs.unlinkSync(req.file.path);
+        console.error('오류:', error.response?.data || error.message);
+
+        const status = error.response?.status;
+        if (status === 403) {
+            return res.status(403).json({ message: '권한 없음 — 토큰에 mall.write_community scope 필요' });
+        }
+        res.status(500).json({ message: '서버 오류', detail: error.response?.data || error.message });
+    }
+});
+
+// 12일마다 토큰 갱신 (refresh_token 만료 14일 전에 자동 연장)
+const TWELVE_DAYS_MS = 12 * 24 * 60 * 60 * 1000;
+setInterval(async () => {
+    try {
+        console.log('토큰 갱신 스케줄러 실행...');
+        await getValidAccessToken();
+    } catch (e) {
+        console.error('스케줄러 토큰 갱신 실패:', e.message);
+    }
+}, TWELVE_DAYS_MS);
+
+app.listen(PORT, () => {
+    console.log(`서버 실행 중: http://localhost:${PORT}`);
+});
