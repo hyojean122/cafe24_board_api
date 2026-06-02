@@ -6,8 +6,8 @@ const path = require('path');
 const axios = require('axios');
 
 const app = express();
-const PORT = 3000;
-const NGROK_URL = 'https://prideful-various-issue.ngrok-free.dev'; // ngrok 재시작 시 수정
+const PORT = process.env.PORT || 3000;
+const SERVICE_URL = process.env.SERVICE_URL || `http://localhost:${PORT}`;
 
 app.use(cors());
 app.use(express.json());
@@ -29,8 +29,22 @@ const upload = multer({
 });
 
 function loadTokens() {
-    const raw = fs.readFileSync('tokens.json', 'utf-8');
-    return JSON.parse(raw);
+    if (fs.existsSync('tokens.json')) {
+        const raw = fs.readFileSync('tokens.json', 'utf-8');
+        return JSON.parse(raw);
+    }
+    return {
+        access_token: process.env.ACCESS_TOKEN,
+        expires_at: process.env.EXPIRES_AT,
+        refresh_token: process.env.REFRESH_TOKEN,
+        refresh_token_expires_at: process.env.REFRESH_TOKEN_EXPIRES_AT,
+        client_id: process.env.CLIENT_ID,
+        client_secret: process.env.CLIENT_SECRET,
+        mall_id: process.env.MALL_ID,
+        user_id: process.env.USER_ID,
+        shop_no: process.env.SHOP_NO || '1',
+        token_type: 'Bearer'
+    };
 }
 
 function saveTokens(tokens) {
@@ -104,7 +118,7 @@ app.post('/upload', upload.single('business_license'), async (req, res) => {
         const tokens = await getValidAccessToken();
         const { access_token, mall_id, shop_no } = tokens;
 
-        const fileUrl = `${NGROK_URL}/uploads/${file.filename}`;
+        const fileUrl = `${SERVICE_URL}/uploads/${file.filename}`;
 
         // Cafe24 게시판 5번에 글 작성
         const url = `https://${mall_id}.cafe24api.com/api/v2/admin/boards/5/articles`;
