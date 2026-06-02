@@ -49,11 +49,42 @@ function loadTokens() {
 
 function saveTokens(tokens) {
     fs.writeFileSync('tokens.json', JSON.stringify(tokens, null, 4), 'utf-8');
+    updateRailwayVariables(tokens).catch(e =>
+        console.error('Railway Variables 업데이트 실패:', e.message)
+    );
+}
+
+async function updateRailwayVariables(tokens) {
+    const { RAILWAY_API_TOKEN, RAILWAY_SERVICE_ID, RAILWAY_ENVIRONMENT_ID } = process.env;
+    if (!RAILWAY_API_TOKEN || !RAILWAY_SERVICE_ID || !RAILWAY_ENVIRONMENT_ID) return;
+
+    await axios.post(
+        'https://backboard.railway.app/graphql/v2',
+        {
+            query: `mutation($input: VariableCollectionUpsertInput!) {
+                variableCollectionUpsert(input: $input)
+            }`,
+            variables: {
+                input: {
+                    serviceId: RAILWAY_SERVICE_ID,
+                    environmentId: RAILWAY_ENVIRONMENT_ID,
+                    variables: {
+                        ACCESS_TOKEN: tokens.access_token,
+                        EXPIRES_AT: tokens.expires_at,
+                        REFRESH_TOKEN: tokens.refresh_token,
+                        REFRESH_TOKEN_EXPIRES_AT: tokens.refresh_token_expires_at
+                    }
+                }
+            }
+        },
+        { headers: { Authorization: `Bearer ${RAILWAY_API_TOKEN}` } }
+    );
+    console.log('Railway Variables 업데이트 완료');
 }
 
 async function getValidAccessToken() {
     const tokens = loadTokens();
-    const expiresAt = new Date(tokens.expires_at);
+    const expiresAt = new Date(tokens.expires_at + '+09:00');
     const now = new Date();
 
     console.log('expires_at:', tokens.expires_at);
