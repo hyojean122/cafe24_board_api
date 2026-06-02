@@ -56,7 +56,6 @@ async function getValidAccessToken() {
     const expiresAt = new Date(tokens.expires_at);
     const now = new Date();
 
-    // 만료 1분 전부터 미리 갱신
     if ((expiresAt - now) > 60 * 1000) {
         return tokens;
     }
@@ -66,7 +65,7 @@ async function getValidAccessToken() {
     const { mall_id, client_id, client_secret, refresh_token } = tokens;
 
     if (!client_secret) {
-        throw new Error('tokens.json에 client_secret이 없습니다. 카페24 개발자센터에서 확인 후 추가하세요.');
+        throw new Error('client_secret이 없습니다. Railway Variables에 CLIENT_SECRET을 등록하세요.');
     }
 
     const credential = Buffer.from(`${client_id}:${client_secret}`).toString('base64');
@@ -120,7 +119,6 @@ app.post('/upload', upload.single('business_license'), async (req, res) => {
 
         const fileUrl = `${SERVICE_URL}/uploads/${file.filename}`;
 
-        // Cafe24 게시판 5번에 글 작성
         const url = `https://${mall_id}.cafe24api.com/api/v2/admin/boards/5/articles`;
 
         const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
@@ -171,7 +169,6 @@ app.post('/upload', upload.single('business_license'), async (req, res) => {
     }
 });
 
-// 12일마다 토큰 갱신 (refresh_token 만료 14일 전에 자동 연장)
 const TWELVE_DAYS_MS = 12 * 24 * 60 * 60 * 1000;
 setInterval(async () => {
     try {
