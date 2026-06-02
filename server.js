@@ -56,6 +56,10 @@ async function getValidAccessToken() {
     const expiresAt = new Date(tokens.expires_at);
     const now = new Date();
 
+    console.log('expires_at:', tokens.expires_at);
+    console.log('now:', now.toISOString());
+    console.log('토큰 유효 여부:', (expiresAt - now) > 60 * 1000);
+
     if ((expiresAt - now) > 60 * 1000) {
         return tokens;
     }
@@ -115,6 +119,8 @@ app.post('/upload', upload.single('business_license'), async (req, res) => {
         console.log('file:', file?.originalname, file?.mimetype, file?.size, 'bytes');
 
         const tokens = await getValidAccessToken();
+        console.log('tokens.mall_id:', tokens.mall_id);
+        console.log('process.env.MALL_ID:', process.env.MALL_ID);
         const { access_token, mall_id, shop_no } = tokens;
 
         const fileUrl = `${SERVICE_URL}/uploads/${file.filename}`;
